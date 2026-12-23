@@ -1,0 +1,49 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="388" viewBox="0 0 1080 388" role="img" aria-labelledby="title desc">
+  <title id="title">How the analyst learns desk formulas</title>
+  <desc id="desc">Start by scoring the plain prompt. In each round, diagnose errors, propose formulas, rank them on learn and validate the assembled rules on check. Keep only a strict improvement. Use test once after stopping.</desc>
+  <defs>
+    <marker id="arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0 0L8 4L0 8Z" fill="#476579"/></marker>
+    <style>
+      text {font-family:Arial,Helvetica,sans-serif;fill:#142e45}
+      .head {font-weight:700;font-size:21px}
+      .body {font-size:17px}
+      .tag {font-size:14px;font-weight:bold;letter-spacing:1.5px;fill:#116e67}
+      .edge {stroke:#476579;stroke-width:2;fill:none;marker-end:url(#arrow)}
+    </style>
+  </defs>
+  <rect width="1080" height="388" rx="12" fill="#f4f7fa"/>
+  <g fill="#fff" stroke="#bacbd5">
+    <rect x="24" y="32" width="294" height="116" rx="10"/>
+    <rect x="393" y="32" width="294" height="116" rx="10"/>
+    <rect x="762" y="32" width="294" height="116" rx="10"/>
+    <rect x="762" y="238" width="294" height="116" rx="10"/>
+    <rect x="393" y="238" width="294" height="116" rx="10" fill="#ddf2ec" stroke="#73b7a8"/>
+    <rect x="24" y="238" width="294" height="116" rx="10" fill="#193b54" stroke="#193b54"/>
+  </g>
+  <g class="edge">
+    <path d="M318 90H387"/><path d="M687 90H756"/><path d="M909 148V232"/>
+    <path d="M762 296H693"/><path d="M393 296H324"/><path d="M540 238V154"/>
+  </g>
+  <g text-anchor="middle">
+    <text x="171" y="60" class="tag">BASELINE</text>
+    <text x="171" y="89" class="head">Score plain instructions</text>
+    <text x="171" y="119" class="body">100 check questions</text>
+    <text x="540" y="60" class="tag">LEARN</text>
+    <text x="540" y="89" class="head">Find recurring errors</text>
+    <text x="540" y="119" class="body">Sample by question kind</text>
+    <text x="909" y="60" class="tag">OPTIMIZER</text>
+    <text x="909" y="89" class="head">Propose formulas</text>
+    <text x="909" y="119" class="body">Use mistakes and successes</text>
+    <text x="909" y="266" class="tag">LEARN</text>
+    <text x="909" y="295" class="head">Rank by correct answers</text>
+    <text x="909" y="325" class="body">Combine winners across kinds</text>
+    <text x="540" y="266" class="tag">CHECK</text>
+    <text x="540" y="295" class="head">Compare with best</text>
+    <text x="540" y="325" class="body">Keep only a higher score</text>
+    <text x="171" y="266" class="tag" style="fill:#95e5d1">TEST</text>
+    <text x="171" y="295" class="head" style="fill:white">Freeze the best rules</text>
+    <text x="171" y="325" class="body" style="fill:white">Score 100 unseen questions</text>
+    <text x="356" y="282" class="body">Stop</text>
+    <text x="610" y="199" class="body">Next round</text>
+  </g>
+</svg>

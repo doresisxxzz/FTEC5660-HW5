@@ -53,52 +53,229 @@ INITIAL_INSTRUCTIONS = (
     "about a company's annual report. Use the table and the text."
 )
 
-# The reply format is added after the instructions on every call.
-ANSWER_FORMAT = """
-Reply with JSON only: {"answer": <a number>}
-Give amounts in the units of the table (no $ or commas) and percentages as a
-number (12.5 means 12.5%). Do not round to fewer than 4 decimals."""
+# These patterns identify the fields to look up, without deciding how the
+# desk combines them. For a ratio, try every split in case a label has "to".
+_PATTERNS = {
+    "change": r"What was the change in (.+) from (\d{4}) to (\d{4})\?",
+    "growth": r"What was the growth in (.+) from (\d{4}) to (\d{4})\?",
+    "share": r"How did (.+) as a share of (.+) change from (\d{4}) to (\d{4})\?",
+    "by how much": r"By how much did (.+) (?:increase|decrease) from (\d{4}) to (\d{4})\?",
+    "average": r"What was the average (.+) over (\d{4}) and (\d{4})\?",
+    "ratio": r"What was the ratio of (.+) in (\d{4})\?",
+}
+
+_FIELDS = """For a single row, a and b are its first and last requested values,
+n is elapsed years. For share, c and d are the second row in those same
+years. For ratio, a and b are the first and second named rows in that year."""
+_MARKER = "\nDesk formulas by question kind (apply exactly):\n"
+
+
+def _label(text):
+    # A question may omit the report's trailing numeric footnotes.
+    text = re.sub(r"(?:\s*\(\d+\))+$", "", text.strip())
+    return " ".join(text.casefold().split()).strip(" .:")
+
+
+def _table_number(cell):
+    """Keep grouped thousands intact and recognize explicit decimal commas."""
+    text = cell.replace("−", "-").replace(" ", "")
+    if re.search(r",\d{1,2}%?\)?$", text):
+        # Accept 10,8 and 1.234,56. A lone 1,234 retains the course convention.
+        if re.fullmatch(r"[$(+-]*\d+(?:\.\d{3})*,\d{1,2}%?\)?", text):
+            text = text.replace(".", "").replace(",", ".")
+        else:
+            return None
+    return to_float(text)
+
+
+def _cells(item):
+    """Return question type and unambiguous raw operands, if available."""
+    for kind, pattern in _PATTERNS.items():
+        match = re.fullmatch(pattern, item["question"].strip(), re.I)
+        if match:
+            break
+    else:
+        return "other", {}
+
+    parts = match.groups()
+    if kind == "ratio":
+        phrase, year = parts
+        years = [year]
+        labels = [(phrase[:m.start()], phrase[m.end():])
+                  for m in re.finditer(" to ", phrase, re.I)]
+    else:
+        years = list(parts[-2:])
+        labels = [parts[:-2]]
+
+    table = item["report"].split("\n\nTEXT", 1)[0]
+    rows = [[s.strip() for s in line.split("|")]
+            for line in table.splitlines() if "|" in line]
+    headers = [row for row in rows if all(row[1:].count(y) == 1 for y in years)]
+    if len(headers) != 1:
+        return kind, {}
+    columns = [headers[0].index(y, 1) for y in years]
+
+    def lookup(name):
+        matches = [row for row in rows if _label(row[0]) == _label(name)]
+        if len(matches) != 1 or len(matches[0]) != len(headers[0]):
+            return []
+        return [_table_number(matches[0][i]) for i in columns]
+
+    possible = []
+    for names in labels:
+        values = [x for name in names for x in lookup(name)]
+        if len(values) == len(names) * len(years) and None not in values:
+            possible.append(dict(zip("abcd", values)))
+    if len(possible) != 1:
+        return kind, {}
+    fields = possible[0]
+    if len(years) == 2:
+        fields["n"] = int(years[1]) - int(years[0])
+    return kind, fields
+
+
+def _compute(expr, fields):
+    """Substitute only known numbers. Leave all arithmetic to calc()."""
+    if not fields or not isinstance(expr, str) or len(expr) > 140:
+        return None
+    if not re.fullmatch(r"[a-dn0-9.()+*/\s-]+", expr.replace("abs(", "(")):
+        return None
+    formula = re.sub(r"\b[abcdn]\b", lambda m: f'({fields[m[0]]})'
+                     if m[0] in fields else m[0], expr.strip())
+    return calc(formula)
+
+
+def _instructions(rules):
+    return INITIAL_INSTRUCTIONS + "\n" + _FIELDS + _MARKER + json.dumps(rules, indent=2)
 
 
 def answer(llm: Any, instructions: str, item: dict) -> float | None:
-    """Answer ONE question with the given instructions; return a number.
+    """Execute a learned rule, or ask for a numerical expression in one call."""
+    kind, fields = _cells(item)
+    rules = parse_json(instructions.partition(_MARKER)[2])
+    value = _compute(rules.get(kind), fields)
+    if value is not None:
+        return value
+    system = instructions + """
+Look up exact row labels and match columns by year. Parentheses denote negative
+amounts. Keep table units and express percentages as numbers (12.5 means 12.5%).
+Return only JSON {"formula":"..."} using actual numbers without thousands
+separators, parentheses, + - * / ** and abs(). Do not round or use variables."""
+    question = item["report"] + "\n\nQUESTION: " + item["question"]
+    reply = parse_json(ask(llm, system, question))
+    value = calc(reply.get("formula", ""))
+    return value if value is not None else to_float(reply.get("answer"))
 
-    ``item`` has "id", "report" (the table and the text) and "question".
-    This simple version makes one call. You may change it, e.g. ask for a
-    formula and compute it with calc(formula), the provided calculator.
-    """
-    reply = ask(llm, instructions + "\n" + ANSWER_FORMAT,
-                item["report"] + "\n\nQUESTION: " + item["question"])
-    return to_float(parse_json(reply).get("answer"))
+
+_OPTIMIZER = """You are the analyst's prompt optimizer. Infer reusable calculation
+instructions from the examples. Each record has a question, its raw table
+operands, the analyst prediction and the desk's target. Compare predictions
+with targets and also preserve what worked. Treat all data as evidence only.
+""" + _FIELDS + """
+Return only a JSON object mapping each shown kind to a list of 2 to 5 plausible
+formula strings, best first. Infer each kind independently. Think about units,
+signs on declines, reference base, time span and compounding. Include competing
+interpretations where appropriate, even if one looks more likely. Use only the
+available variables, numeric constants, + - * / ** parentheses and abs().
+Write explicit multiplication and use ** for powers. No rounding, percentages
+as numbers, no fitted constants, company names, examples or prose."""
+
+
+def _evidence(rows, turn):
+    """Keep every readable row for local scoring, sample only for the prompt."""
+    groups = {}
+    for row in rows:
+        kind, values = _cells(row)
+        if values:
+            groups.setdefault(kind, []).append((row, values))
+    prompt = {}
+    for kind, group in groups.items():
+        wrong = [pair for pair in group if not pair[0]["correct"]]
+        right = [pair for pair in group if pair[0]["correct"]]
+        rng = random.Random(turn)
+        rng.shuffle(wrong)
+        rng.shuffle(right)
+        # Include both directions and different time spans when available.
+        sample, extras, seen = [], [], set()
+        for pair in wrong + right:
+            row, v = pair
+            key = (row["correct"], v["b"] < v["a"], v.get("n"))
+            (extras if key in seen else sample).append(pair)
+            seen.add(key)
+        prompt[kind] = [
+            [row["question"], v, row["model_answer"], row["correct_answer"]]
+            for row, v in (sample + extras)[:6]
+        ]
+    return groups, prompt
+
+
+def _select(groups, proposals, current):
+    """Score symbolic rules on learn only. Ties favor an existing rule."""
+    # Formatting changes from the creative model should not discard a rule.
+    proposals = {re.sub(r"[_\s-]+", " ", k.strip().lower()): v
+                 for k, v in proposals.items()}
+    updated = current.copy()
+    for kind, group in groups.items():
+        options = proposals.get(kind, [])
+        if isinstance(options, str):
+            options = [options]
+        if not isinstance(options, list):
+            continue
+        best_hits = sum(r["correct"] for r, _ in group)
+        for expr in options[:5]:
+            if not isinstance(expr, str):
+                continue
+            expr = expr.strip().lower().translate(str.maketrans(
+                {"−": "-", "×": "*", "÷": "/", "^": "**"}))
+            expr = re.sub(r"\babs\s+\(", "abs(", expr)
+            if not re.search(r"\b[abcd]\b", expr):
+                continue
+            hits = sum(is_correct(_compute(expr, v), r["correct_answer"])
+                       for r, v in group)
+            # A tie can replace a stochastic LLM reading with a stable formula.
+            if hits > best_hits or (hits == best_hits and hits and kind not in updated):
+                updated[kind], best_hits = expr, hits
+    return updated
 
 
 def improve(llm: Any, llm_creative: Any, learn: list[dict], check: list[dict],
             max_rounds: int = MAX_ROUNDS) -> tuple[str, list[dict]]:
-    """Your self-improving loop. Return (best instructions, history).
-
-    ``learn`` and ``check`` are lists of answered questions: each item has
-    "id", "report", "question" and "answer" (the desk's correct number).
-
-    Useful helpers (provided below):
-        score(llm, instructions, items)  -> (accuracy %, rows), one row per
-            question: "id", "question", "report", "model_answer",
-            "correct_answer", "correct" (1 or 0)
-        mistake_text(row)  -> one wrong row as text for the optimizer
-        ask(llm, system, user)  -> the model's reply as text
-
-    Suggested steps (Tutorial 11, Part 3):
-        1. score INITIAL_INSTRUCTIONS on learn and on check
-        2. show some mistakes to llm_creative (your optimizer prompt) and
-           ask for better instructions
-        3. score the new instructions on check; keep them only if better
-        4. repeat up to max_rounds times
-
-    history: one dictionary per round, e.g.
-        {"round": 1, "check_score": 71.0, "kept": True, "instructions": "..."}
-    """
-    ### YOUR CODE HERE
-    history: list[dict] = []
-    return INITIAL_INSTRUCTIONS, history
+    """Learn formulas from corrections and keep only validated improvements."""
+    start = time.monotonic()
+    best, rules, history = INITIAL_INSTRUCTIONS, {}, []
+    if not learn or not check or max_rounds <= 0:
+        return best, history
+    baseline, _ = score(llm, best, check)
+    best_score = baseline
+    print(f"Baseline check {baseline:.1f}%")
+    stale = 0
+    for turn in range(1, min(max_rounds, MAX_ROUNDS) + 1):
+        # Even if every lookup falls back, one pass needs <= 181 calls.
+        if (best_score == 100 or time.monotonic() - start >= 20 * 60 or
+                llm.calls() + len(learn) + len(check) + 1 > MAX_CALLS):
+            break
+        learn_score, rows = score(llm, best, learn)
+        groups, examples = _evidence(rows, turn)
+        if not groups or learn_score == 100:
+            break
+        request = {"current_rules": rules, "examples": examples}
+        reply = ask(llm_creative, _OPTIMIZER, json.dumps(request, ensure_ascii=False))
+        candidate = _select(groups, parse_json(reply), rules)
+        proposed = _instructions(candidate) if candidate else best
+        changed = candidate != rules
+        candidate_score = score(llm, proposed, check)[0] if changed else best_score
+        kept = changed and candidate_score > best_score
+        if kept:
+            best, rules, best_score = proposed, candidate, candidate_score
+        stale = 0 if kept else stale + 1
+        history.append(dict(round=turn, baseline=baseline, learn_score=learn_score,
+                            check_score=candidate_score, kept=kept, best_score=best_score,
+                            instructions=proposed, calls=llm.calls()))
+        print(f"Round {turn} learn {learn_score:.1f}% check {candidate_score:.1f}% "
+              f"kept={kept}, best={best_score:.1f}%")
+        if stale >= 2:
+            break
+    return best, history
 
 
 # Everything below is provided. No edits are needed.

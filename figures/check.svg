@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="920" height="230" viewBox="0 0 920 230" role="img" aria-label="Check accuracy by round">
+<rect width="920" height="230" rx="10" fill="#f4f7fa"/>
+<g font-family="Arial,Helvetica,sans-serif" fill="#193b54">
+<text x="26" y="35" font-weight="bold" font-size="21">Check accuracy on 100 questions</text>
+<path d="M144 79V208" stroke="#c5d2da"/><text x="144" y="68" font-size="15" text-anchor="middle">0%</text>
+<path d="M290 79V208" stroke="#c5d2da"/><text x="290" y="68" font-size="15" text-anchor="middle">25%</text>
+<path d="M436 79V208" stroke="#c5d2da"/><text x="436" y="68" font-size="15" text-anchor="middle">50%</text>
+<path d="M582 79V208" stroke="#c5d2da"/><text x="582" y="68" font-size="15" text-anchor="middle">75%</text>
+<path d="M728 79V208" stroke="#c5d2da"/><text x="728" y="68" font-size="15" text-anchor="middle">100%</text>
+<text x="26" y="113" font-size="18">Baseline</text><rect x="144" y="90" height="34" rx="3" width="321.2" fill="#496882"/><text x="748" y="113" font-size="19" font-weight="bold">55%</text><text x="817" y="113" font-size="17" fill="#496882">Initial</text>
+<text x="26" y="173" font-size="18">Round 1</text><rect x="144" y="150" height="34" rx="3" width="584.0" fill="#10756c"/><text x="748" y="173" font-size="19" font-weight="bold">100%</text><text x="817" y="173" font-size="17" fill="#10756c">Kept</text>
+</g></svg>
